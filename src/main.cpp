@@ -103,8 +103,10 @@ void on_center_button() {
  */
 void initialize() {
 	pros::lcd::initialize();
-	pros::lcd::set_text(1, "Hello PROS User!");
-
+	pros::lcd::set_text(1, "Calibrating IMU");
+	imu.reset();
+    pros::delay(2000);
+	pros::lcd::set_text(1, "IMU Calibrated");
 	pros::lcd::register_btn1_cb(on_center_button);
 }
 
