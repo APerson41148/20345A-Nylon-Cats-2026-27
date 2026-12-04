@@ -4,6 +4,11 @@
 #include "pros/misc.hpp"
 #include "pros/motor_group.hpp"
 #include "pros/rtos.hpp"
+#include <math.h>
+#include <algorithm>
+#include <cmath>
+
+// https://lemlib.readthedocs.io/en/v0.5.2/index.html
 
 #pragma region keep
 
@@ -25,9 +30,9 @@ pros::Imu imu(10);
 
 // tracking wheels
 // horizontal tracking wheel encoder. Rotation sensor, port 20, not reversed
-pros::Rotation horizontalEnc(20);
+pros::Rotation horizontalEnc(1);
 // vertical tracking wheel encoder. Rotation sensor, port 11, reversed
-pros::Rotation verticalEnc(-11);
+pros::Rotation verticalEnc(2);
 // horizontal tracking wheel. 2.75" diameter, 5.75" offset, back of the robot (negative)
 lemlib::TrackingWheel horizontal(&horizontalEnc, lemlib::Omniwheel::NEW_275, -5.75);
 // vertical tracking wheel. 2.75" diameter, 2.5" offset, left of the robot (negative)
@@ -79,21 +84,89 @@ lemlib::Chassis chassis(drivetrain, linearController, angularController, sensors
 
 #pragma endregion
 
-/**
- * A callback function for LLEMU's center button.
- *
- * When this callback is fired, it will toggle line 2 of the LCD text between
- * "I was pressed!" and nothing.
- */
-void on_center_button() {
-	static bool pressed = false;
-	pressed = !pressed;
-	if (pressed) {
-		pros::lcd::set_text(2, "I was pressed!");
-	} else {
-		pros::lcd::clear_line(2);
-	}
+#pragma region DR4B
+
+void dr4b_pid(double target_deg, double manual_voltage = 0.0) {
+    static pros::Motor left_motor(1);
+    static pros::Motor right_motor(-2);
+    static pros::Rotation left_rot(3);
+    static pros::Rotation right_rot(4);
+
+    constexpr double kP = 180.0;
+    constexpr double kI = 2.0;
+    constexpr double kD = 12.0;
+    constexpr double kF = 0.0;
+    constexpr double i_zone = 8.0;
+    constexpr double max_i = 1500.0;
+    constexpr double slew_rate = 3.0;
+    constexpr double deadband = 0.75;
+    constexpr double min_angle = 0.0;
+    constexpr double max_angle = 110.0;
+
+    static bool initialized = false;
+    static double ramped_target = 0.0;
+    static double integral = 0.0;
+    static double prev_angle = 0.0;
+
+    if (!initialized) {
+        left_motor.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+        right_motor.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+        left_rot.reset_position();
+        right_rot.reset_position();
+        initialized = true;
+    }
+
+    double l_deg = left_rot.get_position() / 100.0;
+    double r_deg = right_rot.get_position() / 100.0;
+    double current_deg = (l_deg + r_deg) / 2.0;
+
+    if (std::abs(manual_voltage) > 500.0) {
+        ramped_target = std::clamp(current_deg, min_angle, max_angle);
+        integral = 0.0;
+        prev_angle = current_deg;
+        double manual_output = std::clamp(manual_voltage, -12000.0, 12000.0);
+        left_motor.move_voltage(static_cast<int>(manual_output));
+        right_motor.move_voltage(static_cast<int>(manual_output));
+        return;
+    }
+
+    target_deg = std::clamp(target_deg, min_angle, max_angle);
+    double diff = target_deg - ramped_target;
+    if (std::abs(diff) > slew_rate) {
+        ramped_target += (diff > 0.0 ? slew_rate : -slew_rate);
+    } else {
+        ramped_target = target_deg;
+    }
+
+    double error = ramped_target - current_deg;
+
+    if (std::abs(target_deg - current_deg) < deadband && std::abs(diff) < 0.1) {
+        integral = 0.0;
+        prev_angle = current_deg;
+        left_motor.move_voltage(static_cast<int>(kF));
+        right_motor.move_voltage(static_cast<int>(kF));
+        return;
+    }
+
+    if (std::abs(error) < i_zone) {
+        integral += error;
+        double max_integral = max_i / std::max(kI, 0.001);
+        integral = std::clamp(integral, -max_integral, max_integral);
+    } else {
+        integral = 0.0;
+    }
+
+    double velocity = (current_deg - prev_angle) / 0.01;
+    prev_angle = current_deg;
+
+    double output = (kP * error) + (kI * integral) - (kD * velocity) + kF;
+    output = std::clamp(output, -12000.0, 12000.0);
+
+    left_motor.move_voltage(static_cast<int>(output));
+    right_motor.move_voltage(static_cast<int>(output));
 }
+
+#pragma endregion
 
 /**
  * Runs initialization code. This occurs as soon as the program is started.
@@ -107,7 +180,6 @@ void initialize() {
 	imu.reset();
     pros::delay(2000);
 	pros::lcd::set_text(1, "IMU Calibrated");
-	pros::lcd::register_btn1_cb(on_center_button);
 }
 
 /**
@@ -165,6 +237,6 @@ void opcontrol() {
 
         // move the robot
         chassis.arcade(leftY, rightX);                   // Sets right motor voltage
-		pros::delay(20);                               // Run for 20 ms then update
+		pros::delay(10);                               // Run for 20 ms then update
 	}
 }
