@@ -1,5 +1,6 @@
 #include "main.h"
 #include "lemlib/api.hpp"
+#include "lemlib-tarball/api.hpp"
 #include "pros/llemu.hpp"
 #include "pros/misc.hpp"
 #include "pros/motor_group.hpp"
@@ -8,14 +9,13 @@
 #include <algorithm>
 #include <cmath>
 
-// https://lemlib.readthedocs.io/en/v0.5.2/index.html
 
 #pragma region keep
 
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
-pros::MotorGroup left_mg({1, 2, 3});
-pros::MotorGroup right_mg({4, 5, 6});
+pros::MotorGroup left_mg({-1,-2, -3});
+pros::MotorGroup right_mg({-4, -5, -6});
 
 // drivetrain settings
 lemlib::Drivetrain drivetrain(&left_mg, // left motor group
@@ -211,10 +211,20 @@ void competition_initialize() {}
  * will be stopped. Re-enabling the robot will restart the task, not re-start it
  * from where it left off.
  */
+ASSET(path_auton_v1_2_txt);
+
 void autonomous() {
+    int n = 1; // 1-based path number
 
-chassis.setPose(-32.777,-163.537,120);
+    static const char* path_names[] = {"Path 1", "Path 2", "Path 3", "Path 4", "Path 5"};
+    lemlib_tarball::Decoder decoder(path_auton_v1_2_txt);
 
+    chassis.setPose(-32.777, -163.537, 120);
+
+    constexpr int path_count = sizeof(path_names) / sizeof(path_names[0]);
+    n = std::clamp(n, 1, path_count);
+
+    chassis.follow(decoder[path_names[n - 1]], 10, 4000);
 }
 
 /**
